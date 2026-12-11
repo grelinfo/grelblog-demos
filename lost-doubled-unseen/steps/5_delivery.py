@@ -1,6 +1,6 @@
 import asyncio
 from datetime import date, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from db import (
@@ -13,7 +13,7 @@ from db import (
     save_sending,
     set_slot,
 )
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from grelmicro import Grelmicro
 from grelmicro.http import OpsServer
 from grelmicro.metrics import Metrics
@@ -23,7 +23,8 @@ from grelmicro.task import Tasks
 from mail import delete_read, fetch_bounces, render, send_email
 from pydantic import BaseModel
 
-postgres = PostgresProvider()  # reads POSTGRES_URL
+# Reads POSTGRES_URL. Tables get the grelmicro_ prefix.
+postgres = PostgresProvider(table_names="prefixed")
 # Keep delivered rows a week, so keys still hold.
 outbox = Outbox(postgres, keep_delivered=timedelta(days=7))
 metrics = Metrics(exporter="prometheus")  # /metrics on :8080
@@ -96,6 +97,10 @@ class MealAdded(BaseModel):
     to: list[str]
 
 
+class Added(BaseModel):
+    id: UUID
+
+
 # Insert, or do nothing if the id is already there.
 ADD_ONCE = """
 INSERT INTO meals (id, week, recipe) VALUES ($1, $2, $3)
@@ -103,27 +108,31 @@ ON CONFLICT (id) DO NOTHING
 """
 
 
-# The phone picks the id when the user taps.
-@app.put("/plans/{week}/meals/{meal_id}")
-async def put_meal(week: str, meal_id: UUID, meal: Meal) -> Meal:
+# The key from the phone is the meal id.
+@app.post("/plans/{week}/meals")
+async def add_meal(
+    week: str,
+    meal: Meal,
+    key: Annotated[UUID, Header(alias="Idempotency-Key")],
+) -> Added:
     async with (
         postgres.client.acquire() as conn,
         conn.transaction(),
     ):
-        await conn.execute(ADD_ONCE, meal_id, week, meal.recipe)
-        stored = await find_meal(conn, meal_id)
+        await conn.execute(ADD_ONCE, key, week, meal.recipe)
+        stored = await find_meal(conn, key)
         if stored != StoredMeal(week=week, recipe=meal.recipe):
-            # The same id for another meal: a bug in the app.
-            raise HTTPException(409, "This meal id is already used")
+            # The same key for another meal: a bug in the app.
+            raise HTTPException(422, "Key used for another meal")
         added = MealAdded(
-            meal_id=meal_id,
+            meal_id=key,
             week=week,
             recipe=meal.recipe,
             to=await family_emails(conn),
         )
         # A retry saves nothing: the key is taken.
-        await outbox.publish(conn, added, dedup_key=str(meal_id))
-    return meal
+        await outbox.publish(conn, added, dedup_key=str(key))
+    return Added(id=key)
 
 
 # Runs in the relay. A retry keeps the message id.

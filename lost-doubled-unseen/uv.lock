@@ -451,16 +451,17 @@ wheels = [
 
 [[package]]
 name = "grelmicro"
-version = "0.44.2"
+version = "0.45.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "anyio" },
     { name = "fast-depends" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/03/c9/ed815de3fb4ae58bc895b798e7f838f76ff830f1e66fb4183d0d6e77c6b8/grelmicro-0.44.2.tar.gz", hash = "sha256:f9e87ec20f3fde473c19597f1acfafa495ac6b6317e44465eefa2d1811fc0d62", size = 3572039, upload-time = "2026-10-30T23:06:08.367Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/62/87/b0bd0c9ffe284c71ddb71d0c21b9dd1b48348d7335139603a0528eee364d/grelmicro-0.45.5.tar.gz", hash = "sha256:94af33a95a8da6d5fb653a82b9f6736d877dec34ead37bd0b420b09d432aa2bc", size = 4020148, upload-time = "2026-12-10T07:42:39.009Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/07/d4/c8d017b4626dc882df4943421cbc567420714711e16329d1e3a15125ae2f/grelmicro-0.44.2-py3-none-any.whl", hash = "sha256:1ad13e923c6b9f393dcedf97dafaa21a6c564e09f92e04d918846d2d1dd9b2ab", size = 957400, upload-time = "2026-10-30T23:06:06.574Z" },
+    { url = "https://files.pythonhosted.org/packages/57/9e/3a63da51653a810f27b4207206b05eb69d3da63c1a6d5cee385d352d9511/grelmicro-0.45.5-py3-none-any.whl", hash = "sha256:814c7b250904d93784d3d0770e6a4c88f32d2449bebb9ef9a8ff0977a96bbf1b", size = 1106094, upload-time = "2026-12-10T07:42:37.559Z" },
 ]
 
 [package.optional-dependencies]
@@ -699,7 +700,7 @@ dev = [
 requires-dist = [
     { name = "aiosmtplib", specifier = ">=4" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.138" },
-    { name = "grelmicro", extras = ["fastapi", "postgres", "opentelemetry"], specifier = ">=0.44.2" },
+    { name = "grelmicro", extras = ["fastapi", "postgres", "opentelemetry"], specifier = ">=0.45.5" },
 ]
 
 [package.metadata.requires-dev]
@@ -1104,7 +1105,7 @@ wheels = [
 
 [[package]]
 name = "pydantic-settings"
-version = "2.16.2"
+version = "2.16.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
@@ -1112,9 +1113,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d0/31/21d21e0e38a8f5f7a7f0cde22820117b6d17d6bc36f348129527f915d7f4/pydantic_settings-2.16.2.tar.gz", hash = "sha256:3dc08ffabed2bbd5dc2dd55ead7b78b4e4c5cd776aecd04310db5f1224caaf46", size = 309225, upload-time = "2026-10-28T11:14:28.066Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/28/227c843eedd29bd78e132e5aafa420d83154b10465c312f9c21ff2eaf77d/pydantic_settings-2.16.3.tar.gz", hash = "sha256:10e36f616623ebb586c05ca3d3cd22927146869db413d4f14c20c514442a1337", size = 311716, upload-time = "2026-11-13T11:18:30.102Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/39/88/4131c51ff87b7cd7f82a1194d0c0a2b7ca68c72d9da04c3b7e69ab91a79f/pydantic_settings-2.16.2-py3-none-any.whl", hash = "sha256:8d523e5c129b097686bde019bd6109bff53f4c8c3f63f1ddf9933ffa42e5ab4f", size = 81994, upload-time = "2026-10-28T11:14:26.716Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/26/3e68379ca313b6aa58e11fbd8b28d5c6f1b9f4428d70222ba021a76797ec/pydantic_settings-2.16.3-py3-none-any.whl", hash = "sha256:d1db16a2d34006323a1b42c0640898da58adfbad7ec30baaa9e2b18aafc08999", size = 82679, upload-time = "2026-11-13T11:18:28.73Z" },
 ]
 
 [[package]]
