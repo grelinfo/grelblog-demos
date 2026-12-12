@@ -11,7 +11,8 @@ The app is a small family meal planner: a weekly plan with lunch and dinner, and
 | 1 | `steps/1_inline.py` | Sending the emails inside the request |
 | 1 | `steps/2_background_tasks.py` | Sending them with FastAPI's `BackgroundTasks` |
 | 1 | `steps/3_outbox.py` | Saving them in a Postgres outbox, sent by a relay |
-| 2 | `steps/4_add_meal.py` | Adding a meal once, even when the request is retried |
+| 2 | `steps/4_add_meal_first.py` | The first version: a retried request adds the meal twice |
+| 2 | `steps/4_add_meal.py` | Adding a meal once, even when the request is retried or the app crashes |
 | 3 | `steps/5_delivery.py` | Reading bounces and counting failed emails |
 
 `steps/db.py` and `steps/mail.py` hold the helpers the posts do not show.

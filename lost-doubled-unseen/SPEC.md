@@ -30,19 +30,18 @@ Step files: `steps/1_inline.py` (sending inside the request), `steps/2_backgroun
 
 ## Part 2: Why can a FastAPI retry add a meal twice?
 
-Step file: `steps/4_add_meal.py`.
+Step files: `steps/4_add_meal_first.py` (the first version, no key) and `steps/4_add_meal.py`.
 
 | Id | Rule | Test |
 |---|---|---|
 | P2-R01 | Setting a slot (date, lunch or dinner) twice leaves one slot: a natural key makes it a state. | `test_setting_a_slot_twice_keeps_one_P2_R01` |
-| P2-R02 | A plain `POST` that adds a meal to the week's plan, sent twice, adds it twice. | `test_plain_post_adds_twice_P2_R02` |
-| P2-R03 | With a client-generated id, `PUT /plans/{week}/meals/{id}` sent twice adds the meal once and answers the same both times. | `test_put_with_client_id_adds_once_P2_R03` |
-| P2-R04 | The same id sent from two connections at the same time adds the meal once. | `test_same_id_at_once_adds_once_P2_R04` |
-| P2-R05 | The same id with a different meal is refused, not silently replaced. | `test_same_id_other_meal_refused_P2_R05` |
-| P2-R08 | The same `Idempotency-Key` with another meal is refused with a 409, not replayed. | `test_same_key_other_meal_refused_P2_R08` |
-| P2-R07 | An `Idempotency-Key` with grelmicro `Idempotency` replays the stored answer for a repeated key. But the stored answer and the database write are separate: a failure between them runs the work again and adds a second row. | `test_key_and_write_are_separate_P2_R07` |
-
-The client id needs no rule of its own for the crash case: the id is the row, so there is nothing to store elsewhere and nothing to come apart. The post states it as reasoning.
+| P2-R02 | Without an `Idempotency-Key`, the same `POST` sent twice adds the meal twice: the first version, and the middleware lets a request without the header through. | `test_without_a_key_adds_twice_P2_R02` |
+| P2-R03 | With grelmicro `IdempotentRequests`, the same key sent twice adds the meal once. The retry gets the first answer, marked `Idempotent-Replayed: true`. | `test_same_key_replays_the_answer_P2_R03` |
+| P2-R04 | The same key sent from ten connections at the same time adds the meal once. A duplicate still in flight gets `409` at once, the others get the same meal id, and a retry after the `409` replays it. | `test_same_key_at_once_adds_once_P2_R04` |
+| P2-R05 | With `fingerprint_body=True`, the same key with another meal is refused with a 422. | `test_same_key_other_meal_refused_P2_R05` |
+| P2-R07 | The meal and the stored answer commit in one Postgres transaction (`IdempotentRequests(postgres, key=route_scoped)` and `TransactionConnection`). An error after the write rolls both back, so the retry adds the meal once. | `test_crash_after_the_write_adds_once_P2_R07` |
+| P2-R09 | Two replicas in production share the stored answers in the same Postgres, with no other setup: the same key sent to both at once adds the meal once. A duplicate still in flight gets `409`, and its retry replays the answer. | `test_two_replicas_add_once_P2_R09` |
+| P2-R08 | A new tap sends a new key, so the same recipe can be added twice on purpose. | `test_new_tap_adds_another_meal_P2_R08` |
 
 ## Part 3: What if the mail server rejects the email?
 

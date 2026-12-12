@@ -5,7 +5,8 @@ from grelmicro.providers.postgres import PostgresProvider
 from mail import render, send_email
 from pydantic import BaseModel
 
-postgres = PostgresProvider()  # reads POSTGRES_URL
+# Reads POSTGRES_URL. Tables get the grelmicro_ prefix.
+postgres = PostgresProvider(table_names="prefixed")
 micro = Grelmicro(uses=[postgres])
 app = FastAPI()
 micro.install(app)

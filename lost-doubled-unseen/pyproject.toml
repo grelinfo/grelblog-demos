@@ -4,7 +4,7 @@ version = "0"
 description = "Runnable demo for the blog series Lost, doubled, unseen."
 requires-python = ">=3.14"
 dependencies = [
-    "grelmicro[fastapi,postgres,opentelemetry]>=0.44.2",
+    "grelmicro[fastapi,postgres,opentelemetry]>=0.45.5",
     "fastapi[standard]>=0.138",
     "aiosmtplib>=4",
 ]

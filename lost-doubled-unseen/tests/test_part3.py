@@ -19,13 +19,20 @@ from conftest import STEPS, Database, Mailbox, Smtp, app_settings, wait_until
 
 ALICE = "alice@example.com"
 BOB = "bob@example.com"
-PASTA = {"recipe": "pasta"}
+FONDUE = {"recipe": "fondue"}
 MEALS = "/plans/2026-W45/meals"
 
 
 @pytest.fixture(autouse=True)
 def family(db: Database) -> None:
     db.run("INSERT INTO family (email) VALUES ($1), ($2)", ALICE, BOB)
+
+
+def add(post, base: str = "") -> uuid.UUID:
+    """One tap on "Add fondue": a new key, the meal id from the answer."""
+    answer = post(f"{base}{MEALS}", json=FONDUE, headers={"Idempotency-Key": str(uuid.uuid4())})
+    assert answer.status_code == 200
+    return uuid.UUID(answer.json()["id"])
 
 
 def email(db: Database, meal_id: uuid.UUID) -> dict:
@@ -88,14 +95,14 @@ def metric(metrics_url: str, name: str) -> float:
 
 def test_retried_add_queues_one_email_P3_R01(run, smtp: Smtp, db: Database) -> None:
     app = run("5_delivery")
-    meal_id = uuid.uuid4()
-    url = f"{app.url}{MEALS}/{meal_id}"
+    url, tap = f"{app.url}{MEALS}", {"Idempotency-Key": str(uuid.uuid4())}
     with ThreadPoolExecutor(max_workers=5) as pool:
-        answers = list(pool.map(lambda _: httpx.put(url, json=PASTA), range(5)))
+        answers = list(pool.map(lambda _: httpx.post(url, json=FONDUE, headers=tap), range(5)))
     assert {a.status_code for a in answers} == {200}
+    meal_id = uuid.UUID(answers[0].json()["id"])
     wait_until(lambda: accepted(db, meal_id), what="the send")
     # A late retry, after delivery, still queues nothing: the row is kept a week.
-    assert httpx.put(url, json=PASTA).status_code == 200
+    assert httpx.post(url, json=FONDUE, headers=tap).status_code == 200
     time.sleep(1.5)
     assert len(smtp.messages) == 1
     assert smtp.messages[0]["To"] == f"{ALICE}, {BOB}"
@@ -116,7 +123,7 @@ def test_dedup_window_ends_at_delivery_P3_R02(postgres_url: str, db: Database, m
 
     async def publish_twice(keep: timedelta) -> tuple[bool, bool]:
         """Publish, wait until the message is delivered and settled, publish again."""
-        postgres = PostgresProvider()
+        postgres = PostgresProvider(table_names="prefixed")
         outbox = Outbox(postgres, keep_delivered=keep)
         handled = asyncio.Event()
 
@@ -154,8 +161,7 @@ def test_dedup_window_ends_at_delivery_P3_R02(postgres_url: str, db: Database, m
 
 def test_return_address_per_email_P3_R03(run, smtp: Smtp, db: Database) -> None:
     app = run("5_delivery")
-    meal_id = uuid.uuid4()
-    assert httpx.put(f"{app.url}{MEALS}/{meal_id}", json=PASTA).status_code == 200
+    meal_id = add(httpx.post, app.url)
     wait_until(lambda: accepted(db, meal_id), what="the send")
     message_id = email(db, meal_id)["message_id"]
     assert smtp.senders == [f"bounces+{message_id}@planner.example.com"]
@@ -166,8 +172,7 @@ def test_bounce_marks_the_email_once_P3_R04(
     in_process, smtp: Smtp, mailbox: Mailbox, db: Database
 ) -> None:
     step, client, _ = in_process
-    meal_id = uuid.uuid4()
-    client.put(f"{MEALS}/{meal_id}", json=PASTA)
+    meal_id = add(client.post)
     wait_until(lambda: accepted(db, meal_id), what="the send")
     message_id = email(db, meal_id)["message_id"]
     mailbox.deliver(out_of_office(message_id))
@@ -184,8 +189,7 @@ def test_bounce_marks_the_email_once_P3_R04(
 
 def test_no_bounce_is_not_delivered_P3_R05(in_process, smtp: Smtp, db: Database) -> None:
     step, client, _ = in_process
-    meal_id = uuid.uuid4()
-    client.put(f"{MEALS}/{meal_id}", json=PASTA)
+    meal_id = add(client.post)
     wait_until(lambda: accepted(db, meal_id), what="the send")
     client.portal.call(step.read_bounces)
     statuses = {r["status"] for r in db.rows("SELECT status FROM emails")}
@@ -195,8 +199,7 @@ def test_no_bounce_is_not_delivered_P3_R05(in_process, smtp: Smtp, db: Database)
 def test_lost_answer_sends_twice_P3_R06(run, smtp: Smtp, db: Database) -> None:
     smtp.lose_answers = 1  # the server takes the mail, its answer never arrives
     app = run("5_delivery")
-    meal_id = uuid.uuid4()
-    httpx.put(f"{app.url}{MEALS}/{meal_id}", json=PASTA)
+    meal_id = add(httpx.post, app.url)
     wait_until(lambda: accepted(db, meal_id), what="the send")
     assert len(smtp.messages) == 2  # SMTP has no key to stop the second copy
     assert smtp.messages[0]["Message-ID"] == smtp.messages[1]["Message-ID"]
@@ -206,11 +209,10 @@ def test_failures_are_metrics_P3_R07(
     in_process, smtp: Smtp, mailbox: Mailbox, db: Database
 ) -> None:
     step, client, metrics_url = in_process
-    sent = uuid.uuid4()
-    client.put(f"{MEALS}/{sent}", json=PASTA)
+    sent = add(client.post)
     wait_until(lambda: accepted(db, sent), what="the send")
     smtp.down()
-    client.put(f"{MEALS}/{uuid.uuid4()}", json=PASTA)
+    add(client.post)
     wait_until(
         lambda: metric(metrics_url, "grelmicro_outbox_dead_lettered_total") == 1,
         what="the dead letter",
