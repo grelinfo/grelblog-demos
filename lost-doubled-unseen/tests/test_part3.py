@@ -91,12 +91,21 @@ def test_a_change_without_a_version_is_refused_P3_R05(run, db: Database) -> None
     assert seen(app, meal) == ("fondue", 1)
 
 
-def test_a_retry_after_a_lost_answer_loses_nothing_P3_R06(run, db: Database) -> None:
+def test_a_retry_gets_the_first_answer_P3_R06(run, db: Database) -> None:
     app = run(FIX)
     meal = add_fondue(app)
-    assert change(app, meal, RACLETTE, 1).status_code == 200  # the answer is lost
-    assert change(app, meal, RACLETTE, 1).status_code == 412  # Alice's phone tries again
-    assert seen(app, meal)[0] == "raclette"  # and finds what she wanted
+
+    def tap(body: dict, version: int, key: str) -> httpx.Response:
+        headers = {**if_match(version), "Idempotency-Key": key}
+        return httpx.put(f"{app.url}{meal}", json=body, headers=headers)
+
+    first = tap(RACLETTE, 1, "alice-1")  # the answer is lost
+    again = tap(RACLETTE, 1, "alice-1")  # Alice's phone tries again
+    assert first.status_code == again.status_code == 200
+    assert again.json() == first.json()
+    assert again.headers["idempotent-replayed"] == "true"
+    assert tap(PIZZA, 1, "bob-1").status_code == 412  # a key does not hide an old version
+    assert seen(app, meal) == ("raclette", 2)
 
 
 @pytest.mark.parametrize("step", [FIRST, FIX])
@@ -128,6 +137,17 @@ def test_the_answer_gives_the_next_version_P3_R12(run, db: Database) -> None:
     version = change(app, meal, RACLETTE, 1).json()["version"]
     assert change(app, meal, PIZZA, 1).status_code == 412  # Alice again, with what she had
     assert change(app, meal, PIZZA, version).status_code == 200
+
+
+def test_the_etag_header_is_not_the_version_P3_R14(run, db: Database) -> None:
+    app = run(FIX)
+    meal = add_fondue(app)
+    put = change(app, meal, RACLETTE, 1)
+    plan = httpx.get(f"{app.url}{PLAN}")
+    for answer in (put, plan):  # grelmicro makes this ETag from the whole answer
+        headers = {"If-Match": answer.headers["etag"]}
+        assert httpx.put(f"{app.url}{meal}", json=PIZZA, headers=headers).status_code == 412
+    assert change(app, meal, PIZZA, put.json()["version"]).status_code == 200
 
 
 def test_adding_and_counting_need_no_version_P3_R13(run, db: Database) -> None:

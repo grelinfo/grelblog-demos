@@ -54,7 +54,7 @@ Step files: `steps/5_change_meal_first.py` (the first version, the last change w
 | P3-R03 | After a `412`, reading the plan again gives the other person's change and its version, and a change with that version is saved. | `test_read_again_then_change_P3_R03` |
 | P3-R04 | Ten changes with the same version, sent at once to two replicas in production: one is saved, nine get `412`. | `test_ten_changes_at_once_keep_one_P3_R04` |
 | P3-R05 | A change without a version gets `428` and saves nothing. | `test_a_change_without_a_version_is_refused_P3_R05` |
-| P3-R06 | If the answer is lost and the phone sends the same change again, it gets `412`, and the meal already has the change. | `test_a_retry_after_a_lost_answer_loses_nothing_P3_R06` |
+| P3-R06 | If the answer is lost and the phone sends the same change again with the same `Idempotency-Key`, it gets the first answer and changes nothing. Another person's old version still gets `412`. | `test_a_retry_gets_the_first_answer_P3_R06` |
 | P3-R07 | A change to one meal does not block a change to another. | `test_another_meal_is_not_blocked_P3_R07` |
 | P3-R08 | A change to a meal deleted in the meantime gets `404`. | `test_a_deleted_meal_is_refused_P3_R08` |
 | P3-R09 | With `require=False`, a change without a version is saved, and an old version is still refused. | `test_older_apps_can_be_let_through_P3_R09` |
@@ -62,6 +62,7 @@ Step files: `steps/5_change_meal_first.py` (the first version, the last change w
 | P3-R11 | A version without quotes in `If-Match` gets `412`, even if the number is right. | `test_a_version_without_quotes_is_refused_P3_R11` |
 | P3-R12 | The answer to a change carries the new version, and the next change from the same phone needs it. | `test_the_answer_gives_the_next_version_P3_R12` |
 | P3-R13 | Adding meals at once keeps them all, and `likes = likes + 1` counts every tap, both without a version. | `test_adding_and_counting_need_no_version_P3_R13` |
+| P3-R14 | The `ETag` header of an answer is not the version: sent back in `If-Match`, it gets `412`. | `test_the_etag_header_is_not_the_version_P3_R14` |
 
 ## Not claimed
 

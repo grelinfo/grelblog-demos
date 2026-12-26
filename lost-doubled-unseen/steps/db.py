@@ -68,10 +68,11 @@ async def lock_version(conn: Connection, meal_id: UUID) -> int:
 
 async def change_meal(
     conn: Connection, meal_id: UUID, recipe: str
-) -> int:
+) -> dict:
     """Change the meal, add one to its version, and return it."""
-    return await conn.fetchval(
-        "UPDATE meals SET recipe = $2, version = version + 1 WHERE id = $1 RETURNING version",
+    row = await conn.fetchrow(
+        "UPDATE meals SET recipe = $2, version = version + 1 WHERE id = $1 RETURNING id, recipe, version",
         meal_id,
         recipe,
     )
+    return dict(row)

@@ -34,7 +34,10 @@ micro = Grelmicro(
         outbox,
         # A retry with the same key gets the first answer.
         IdempotentRequests(
-            postgres, key=route_scoped, fingerprint_body=True
+            postgres,
+            key=route_scoped,
+            fingerprint_body=True,
+            methods=("POST", "PUT"),  # PUT is new
         ),
         # Reads the version the phone sends back.
         ConditionalRequests(),
@@ -127,14 +130,12 @@ async def read_plan(week: str) -> list[SavedMeal]:
 
 # Refused if the meal changed since the phone read it.
 @app.put("/meals/{meal_id}")
-async def edit_meal(meal_id: UUID, meal: Meal) -> SavedMeal:
-    async with (
-        postgres.client.acquire() as conn,
-        conn.transaction(),
-    ):
-        # Other changes to this meal wait here.
-        version = await lock_version(conn, meal_id)
-        # Compares it with the If-Match header.
-        check_precondition(version)
-        new = await change_meal(conn, meal_id, meal.recipe)
-    return SavedMeal(id=meal_id, recipe=meal.recipe, version=new)
+async def edit_meal(
+    meal_id: UUID, meal: Meal, conn: TransactionConnection
+) -> SavedMeal:
+    # Other changes to this meal wait here.
+    version = await lock_version(conn, meal_id)
+    # Compares it with the If-Match header.
+    check_precondition(version)
+    saved = await change_meal(conn, meal_id, meal.recipe)
+    return SavedMeal(**saved)
