@@ -13,13 +13,14 @@ The app is a small family meal planner: a weekly plan with lunch and dinner, and
 | 1 | `steps/3_outbox.py` | Saving them in a Postgres outbox, sent by a relay |
 | 2 | `steps/4_add_meal_first.py` | The first version: a retried request adds the meal twice |
 | 2 | `steps/4_add_meal.py` | Adding a meal once, even when the request is retried or the app crashes |
-| 3 | `steps/5_delivery.py` | Reading bounces and counting failed emails |
+| 3 | `steps/5_change_meal_first.py` | The first version: two people change the same meal, and one change is lost |
+| 3 | `steps/5_change_meal.py` | Refusing a change that was made on an old version of the meal |
 
 `steps/db.py` and `steps/mail.py` hold the helpers the posts do not show.
 
 ## Run the tests
 
-The tests need [uv](https://docs.astral.sh/uv/) and Podman. They start Postgres and a test mailbox in containers, and a fake email server in Python.
+The tests need [uv](https://docs.astral.sh/uv/) and Podman. They start Postgres in a container, and a fake email server in Python.
 
 ```bash
 uv run pytest

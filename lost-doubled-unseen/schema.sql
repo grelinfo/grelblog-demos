@@ -19,17 +19,11 @@ CREATE TABLE IF NOT EXISTS slots (
 );
 
 -- Meals added to the week's plan: the same recipe can be added
--- twice on purpose, so no natural key.
+-- twice on purpose, so no natural key. The version tells if a meal
+-- changed since the phone read it.
 CREATE TABLE IF NOT EXISTS meals (
     id uuid PRIMARY KEY,
     week text NOT NULL,
-    recipe text NOT NULL
-);
-
--- One email to the family per meal, by outbox message id.
--- sending, then accepted, or bounced if a bounce came back.
-CREATE TABLE IF NOT EXISTS emails (
-    message_id uuid PRIMARY KEY,
-    meal_id uuid NOT NULL,
-    status text NOT NULL
+    recipe text NOT NULL,
+    version int NOT NULL DEFAULT 1  -- plus one at each change
 );
