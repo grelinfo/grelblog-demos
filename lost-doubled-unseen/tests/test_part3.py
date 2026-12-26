@@ -1,227 +1,180 @@
-"""Part 3: a rejected email. Each test name ends with its rule id in SPEC.md."""
+"""Part 3: Why did my change disappear? Each test name ends with its rule id in SPEC.md."""
 
 import asyncio
 import importlib
 import sys
-import time
-import uuid
-from collections.abc import Iterator
+import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from types import ModuleType
 
-import asyncpg
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
 
-from conftest import STEPS, Database, Mailbox, Smtp, app_settings, wait_until
+from conftest import STEPS, App, Database
 
-ALICE = "alice@example.com"
-BOB = "bob@example.com"
-FONDUE = {"recipe": "fondue"}
-MEALS = "/plans/2026-W45/meals"
+PLAN = "/plans/2026-W45/meals"
+FONDUE, RACLETTE, PIZZA = ({"recipe": r} for r in ("fondue", "raclette", "pizza"))
+FIRST, FIX = "5_change_meal_first", "5_change_meal"
 
 
-@pytest.fixture(autouse=True)
-def family(db: Database) -> None:
-    db.run("INSERT INTO family (email) VALUES ($1), ($2)", ALICE, BOB)
+def add_fondue(app: App) -> str:
+    """Add the meal as part 2 does. Returns its path."""
+    return f"/meals/{httpx.post(f'{app.url}{PLAN}', json=FONDUE).json()['id']}"
 
 
-def add(post, base: str = "") -> uuid.UUID:
-    """One tap on "Add fondue": a new key, the meal id from the answer."""
-    answer = post(f"{base}{MEALS}", json=FONDUE, headers={"Idempotency-Key": str(uuid.uuid4())})
-    assert answer.status_code == 200
-    return uuid.UUID(answer.json()["id"])
+def seen(app: App, meal: str) -> tuple[str, int]:
+    """What a phone knows after it opens the week's plan: the recipe and its version."""
+    plan = httpx.get(f"{app.url}{PLAN}").json()
+    row = next(m for m in plan if meal.endswith(m["id"]))
+    return row["recipe"], row["version"]
 
 
-def email(db: Database, meal_id: uuid.UUID) -> dict:
-    """The email record of a meal, {} before the relay picked it up."""
-    rows = db.rows("SELECT message_id, status FROM emails WHERE meal_id = $1", meal_id)
-    return rows[0] if rows else {}
+def if_match(version: int | None) -> dict[str, str]:
+    return {} if version is None else {"If-Match": f'"{version}"'}
 
 
-def accepted(db: Database, meal_id: uuid.UUID) -> bool:
-    return email(db, meal_id).get("status") == "accepted"
+def change(app: App, meal: str, body: dict, version: int | None) -> httpx.Response:
+    return httpx.put(f"{app.url}{meal}", json=body, headers=if_match(version))
 
 
-def report(message_id: object, action: str, user: str = "bounces") -> bytes:
-    """A delivery status notification (RFC 3464), as a mail server sends it back."""
-    return (
-        f"From: MAILER-DAEMON@mx.example.com\r\n"
-        f"To: {user}+{message_id}@planner.example.com\r\n"
-        f"Subject: Delivery Status Notification\r\n"
-        f"MIME-Version: 1.0\r\n"
-        f'Content-Type: multipart/report; report-type=delivery-status; boundary="b"\r\n'
-        f"\r\n--b\r\nContent-Type: text/plain\r\n\r\nDelivery to bob@example.com {action}.\r\n"
-        f"--b\r\nContent-Type: message/delivery-status\r\n\r\n"
-        f"Reporting-MTA: dns; mx.example.com\r\n\r\n"
-        f"Final-Recipient: rfc822; bob@example.com\r\nAction: {action}\r\nStatus: 5.2.2\r\n"
-        f"\r\n--b--\r\n"
-    ).encode()
+def test_the_last_change_wins_P3_R01(run, db: Database) -> None:
+    app = run(FIRST)
+    meal = add_fondue(app)
+    assert seen(app, meal)[0] == "fondue"  # what both phones show
+    assert change(app, meal, RACLETTE, None).status_code == 200  # Alice
+    assert change(app, meal, PIZZA, None).status_code == 200  # Bob, told that all is well
+    assert seen(app, meal)[0] == "pizza"
 
 
-def out_of_office(message_id: object) -> bytes:
-    return (
-        f"From: bob@example.com\r\nTo: bounces+{message_id}@planner.example.com\r\n"
-        f"Subject: Out of office\r\nAuto-Submitted: auto-replied\r\n\r\nBack on Monday.\r\n"
-    ).encode()
+def test_an_old_version_is_refused_P3_R02(run, db: Database) -> None:
+    app = run(FIX)
+    meal = add_fondue(app)
+    assert seen(app, meal) == ("fondue", 1)
+    alice = change(app, meal, RACLETTE, 1)
+    assert (alice.status_code, alice.json()["version"]) == (200, 2)
+    bob = change(app, meal, PIZZA, 1)
+    assert bob.status_code == 412
+    assert bob.json()["title"] == "Precondition failed"
+    assert seen(app, meal) == ("raclette", 2)
+
+
+def test_read_again_then_change_P3_R03(run, db: Database) -> None:
+    app = run(FIX)
+    meal = add_fondue(app)
+    change(app, meal, RACLETTE, 1)
+    assert change(app, meal, PIZZA, 1).status_code == 412
+    recipe, version = seen(app, meal)
+    assert recipe == "raclette"  # what the app shows Bob
+    assert change(app, meal, PIZZA, version).status_code == 200
+    assert seen(app, meal) == ("pizza", 3)
+
+
+def test_ten_changes_at_once_keep_one_P3_R04(run, db: Database) -> None:
+    apps = [run(FIX, GREL_ENVIRONMENT="production") for _ in range(2)]
+    meal = add_fondue(apps[0])
+    for version in range(1, 11):
+
+        def send(n: int, version: int = version) -> int:
+            return change(apps[n % 2], meal, {"recipe": f"meal {n}"}, version).status_code
+
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            codes = list(pool.map(send, range(10)))
+        assert sorted(codes) == [200] + [412] * 9
+        assert seen(apps[1], meal) == (f"meal {codes.index(200)}", version + 1)
+
+
+def test_a_change_without_a_version_is_refused_P3_R05(run, db: Database) -> None:
+    app = run(FIX)
+    meal = add_fondue(app)
+    assert change(app, meal, PIZZA, None).status_code == 428
+    assert seen(app, meal) == ("fondue", 1)
+
+
+def test_a_retry_after_a_lost_answer_loses_nothing_P3_R06(run, db: Database) -> None:
+    app = run(FIX)
+    meal = add_fondue(app)
+    assert change(app, meal, RACLETTE, 1).status_code == 200  # the answer is lost
+    assert change(app, meal, RACLETTE, 1).status_code == 412  # Alice's phone tries again
+    assert seen(app, meal)[0] == "raclette"  # and finds what she wanted
+
+
+@pytest.mark.parametrize("step", [FIRST, FIX])
+def test_another_meal_is_not_blocked_P3_R07(run, db: Database, step: str) -> None:
+    app = run(step)
+    one, two = add_fondue(app), add_fondue(app)
+    assert change(app, one, RACLETTE, 1).status_code == 200
+    assert change(app, two, PIZZA, 1).status_code == 200
+
+
+def test_a_deleted_meal_is_refused_P3_R08(run, db: Database) -> None:
+    app = run(FIX)
+    meal = add_fondue(app)
+    db.run("DELETE FROM meals")
+    assert change(app, meal, PIZZA, 1).status_code == 404
+
+
+def test_a_version_without_quotes_is_refused_P3_R11(run, db: Database) -> None:
+    app = run(FIX)
+    meal = add_fondue(app)
+    answer = httpx.put(f"{app.url}{meal}", json=PIZZA, headers={"If-Match": "1"})
+    assert answer.status_code == 412
+    assert seen(app, meal) == ("fondue", 1)
+
+
+def test_the_answer_gives_the_next_version_P3_R12(run, db: Database) -> None:
+    app = run(FIX)
+    meal = add_fondue(app)
+    version = change(app, meal, RACLETTE, 1).json()["version"]
+    assert change(app, meal, PIZZA, 1).status_code == 412  # Alice again, with what she had
+    assert change(app, meal, PIZZA, version).status_code == 200
+
+
+def test_adding_and_counting_need_no_version_P3_R13(run, db: Database) -> None:
+    app = run(FIX)
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        meals = list(pool.map(lambda _: add_fondue(app), range(10)))
+    assert len(set(meals)) == len(db.rows("SELECT * FROM meals")) == 10  # both people's meals stay
+    db.run("CREATE TABLE likes (likes int NOT NULL)")
+    db.run("INSERT INTO likes VALUES (0)")
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        list(pool.map(lambda _: db.run("UPDATE likes SET likes = likes + 1"), range(50)))
+    assert db.rows("SELECT likes FROM likes") == [{"likes": 50}]
 
 
 @pytest.fixture
-def in_process(
-    postgres_url: str, smtp: Smtp, mailbox: Mailbox, db: Database, monkeypatch
-) -> Iterator[tuple[object, TestClient, str]]:
-    """Step 5 in this process, to call its task directly. Yields the module, a client, /metrics."""
-    settings = app_settings(postgres_url, smtp, mailbox)
-    for name, value in settings.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("GREL_OUTBOX_MAX_ATTEMPTS", "2")
-    monkeypatch.syspath_prepend(str(STEPS))
-    sys.modules.pop("5_delivery", None)
-    step = importlib.import_module("5_delivery")
-    with TestClient(step.app) as client:
-        yield step, client, f"http://127.0.0.1:{settings['GREL_OPS_PORT']}/metrics"
-
-
-def metric(metrics_url: str, name: str) -> float:
-    """The sum of a Prometheus metric over its labels, 0 if absent."""
-    total = 0.0
-    for line in httpx.get(metrics_url).text.splitlines():
-        if line.startswith(name + "{") or line.startswith(name + " "):
-            total += float(line.rsplit(" ", 1)[1])
-    return total
-
-
-def test_retried_add_queues_one_email_P3_R01(run, smtp: Smtp, db: Database) -> None:
-    app = run("5_delivery")
-    url, tap = f"{app.url}{MEALS}", {"Idempotency-Key": str(uuid.uuid4())}
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        answers = list(pool.map(lambda _: httpx.post(url, json=FONDUE, headers=tap), range(5)))
-    assert {a.status_code for a in answers} == {200}
-    meal_id = uuid.UUID(answers[0].json()["id"])
-    wait_until(lambda: accepted(db, meal_id), what="the send")
-    # A late retry, after delivery, still queues nothing: the row is kept a week.
-    assert httpx.post(url, json=FONDUE, headers=tap).status_code == 200
-    time.sleep(1.5)
-    assert len(smtp.messages) == 1
-    assert smtp.messages[0]["To"] == f"{ALICE}, {BOB}"
-    assert db.rows("SELECT dedup_key FROM grelmicro_outbox") == [{"dedup_key": str(meal_id)}]
-
-
-class Ping(BaseModel):
-    n: int
-
-
-def test_dedup_window_ends_at_delivery_P3_R02(postgres_url: str, db: Database, monkeypatch) -> None:
-    from grelmicro import Grelmicro
-    from grelmicro.outbox import Outbox
-    from grelmicro.providers.postgres import PostgresProvider
-
+def step(postgres_url: str, db: Database, monkeypatch) -> ModuleType:
+    """The fixed step in this process, so a test can change one part of it."""
     monkeypatch.setenv("POSTGRES_URL", postgres_url)
-    monkeypatch.setenv("GREL_OUTBOX_POLL_INTERVAL", "0.2")
-
-    async def publish_twice(keep: timedelta) -> tuple[bool, bool]:
-        """Publish, wait until the message is delivered and settled, publish again."""
-        postgres = PostgresProvider(table_names="prefixed")
-        outbox = Outbox(postgres, keep_delivered=keep)
-        handled = asyncio.Event()
-
-        @outbox.handler(Ping)
-        async def handle(message) -> None:
-            handled.set()
-
-        async def publish() -> bool:
-            async with postgres.client.acquire() as conn, conn.transaction():
-                return await outbox.publish(conn, Ping(n=1), dedup_key="meal-1")
-
-        async def settled() -> bool:
-            conn = await asyncpg.connect(postgres_url)
-            try:
-                return not await conn.fetchval(
-                    "SELECT count(*) FROM grelmicro_outbox WHERE state <> 'delivered'"
-                )
-            finally:
-                await conn.close()
-
-        async with Grelmicro(uses=[postgres, outbox]):
-            first = await publish()
-            await asyncio.wait_for(handled.wait(), 10)
-            async with asyncio.timeout(10):
-                while not await settled():
-                    await asyncio.sleep(0.1)
-            return first, await publish()
-
-    # The default deletes the row on delivery: the same key is new again.
-    assert asyncio.run(publish_twice(timedelta(0))) == (True, True)
-    db.run("DROP TABLE grelmicro_outbox")
-    # With a window, the delivered row keeps the key.
-    assert asyncio.run(publish_twice(timedelta(days=7))) == (True, False)
+    monkeypatch.syspath_prepend(str(STEPS))
+    sys.modules.pop(FIX, None)
+    return importlib.import_module(FIX)
 
 
-def test_return_address_per_email_P3_R03(run, smtp: Smtp, db: Database) -> None:
-    app = run("5_delivery")
-    meal_id = add(httpx.post, app.url)
-    wait_until(lambda: accepted(db, meal_id), what="the send")
-    message_id = email(db, meal_id)["message_id"]
-    assert smtp.senders == [f"bounces+{message_id}@planner.example.com"]
-    assert smtp.messages[0]["Message-ID"] == f"<{message_id}@planner.example.com>"
+def test_older_apps_can_be_let_through_P3_R09(step: ModuleType, monkeypatch) -> None:
+    check = step.check_precondition
+    monkeypatch.setattr(step, "check_precondition", lambda v: check(v, require=False))
+    with TestClient(step.app) as client:
+        meal = f"/meals/{client.post(PLAN, json=FONDUE).json()['id']}"
+        assert client.put(meal, json=RACLETTE).status_code == 200  # no version
+        # A version is still checked.
+        assert client.put(meal, json=PIZZA, headers=if_match(1)).status_code == 412
 
 
-def test_bounce_marks_the_email_once_P3_R04(
-    in_process, smtp: Smtp, mailbox: Mailbox, db: Database
-) -> None:
-    step, client, _ = in_process
-    meal_id = add(client.post)
-    wait_until(lambda: accepted(db, meal_id), what="the send")
-    message_id = email(db, meal_id)["message_id"]
-    mailbox.deliver(out_of_office(message_id))
-    mailbox.deliver(report(message_id, "delayed"))
-    client.portal.call(step.read_bounces)
-    assert email(db, meal_id)["status"] == "accepted"  # neither is a bounce
-    assert mailbox.count() == 0  # read, then deleted
-    mailbox.deliver(report(message_id, "failed"))
-    mailbox.deliver(report(message_id, "failed"))  # the same bounce, read twice
-    client.portal.call(step.read_bounces)
-    assert email(db, meal_id)["status"] == "bounced"
-    assert mailbox.count() == 0
+def test_without_the_lock_a_change_is_lost_P3_R10(step: ModuleType, monkeypatch) -> None:
+    both_read = threading.Barrier(2, timeout=10)
 
+    async def read_without_lock(conn, meal_id) -> int:
+        version = await conn.fetchval("SELECT version FROM meals WHERE id = $1", meal_id)
+        await asyncio.to_thread(both_read.wait)
+        return version
 
-def test_no_bounce_is_not_delivered_P3_R05(in_process, smtp: Smtp, db: Database) -> None:
-    step, client, _ = in_process
-    meal_id = add(client.post)
-    wait_until(lambda: accepted(db, meal_id), what="the send")
-    client.portal.call(step.read_bounces)
-    statuses = {r["status"] for r in db.rows("SELECT status FROM emails")}
-    assert statuses == {"accepted"}  # there is no "delivered"
+    monkeypatch.setattr(step, "lock_version", read_without_lock)
+    with TestClient(step.app) as client:
+        meal = f"/meals/{client.post(PLAN, json=FONDUE).json()['id']}"
 
+        def send(body: dict) -> int:
+            return client.put(meal, json=body, headers=if_match(1)).status_code
 
-def test_lost_answer_sends_twice_P3_R06(run, smtp: Smtp, db: Database) -> None:
-    smtp.lose_answers = 1  # the server takes the mail, its answer never arrives
-    app = run("5_delivery")
-    meal_id = add(httpx.post, app.url)
-    wait_until(lambda: accepted(db, meal_id), what="the send")
-    assert len(smtp.messages) == 2  # SMTP has no key to stop the second copy
-    assert smtp.messages[0]["Message-ID"] == smtp.messages[1]["Message-ID"]
-
-
-def test_failures_are_metrics_P3_R07(
-    in_process, smtp: Smtp, mailbox: Mailbox, db: Database
-) -> None:
-    step, client, metrics_url = in_process
-    sent = add(client.post)
-    wait_until(lambda: accepted(db, sent), what="the send")
-    smtp.down()
-    add(client.post)
-    wait_until(
-        lambda: metric(metrics_url, "grelmicro_outbox_dead_lettered_total") == 1,
-        what="the dead letter",
-    )
-    # A growing backlog shows as published faster than delivered plus dead.
-    assert metric(metrics_url, "grelmicro_outbox_published_total") == 2
-    assert metric(metrics_url, "grelmicro_outbox_delivered_total") == 1
-    message_id = email(db, sent)["message_id"]
-    mailbox.deliver(report(message_id, "failed"))
-    mailbox.deliver(report(message_id, "failed"))
-    client.portal.call(step.read_bounces)
-    assert metric(metrics_url, "emails_bounced_total") == 1  # counted once
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert list(pool.map(send, [RACLETTE, PIZZA])) == [200, 200]  # one is gone

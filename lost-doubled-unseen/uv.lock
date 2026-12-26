@@ -451,7 +451,7 @@ wheels = [
 
 [[package]]
 name = "grelmicro"
-version = "0.45.5"
+version = "0.45.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -459,9 +459,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/62/87/b0bd0c9ffe284c71ddb71d0c21b9dd1b48348d7335139603a0528eee364d/grelmicro-0.45.5.tar.gz", hash = "sha256:94af33a95a8da6d5fb653a82b9f6736d877dec34ead37bd0b420b09d432aa2bc", size = 4020148, upload-time = "2026-12-10T07:42:39.009Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/4b/71f5160f5c510bf1c538240381e84938a241a0480b76ff83993ec5895265/grelmicro-0.45.8.tar.gz", hash = "sha256:5406ee5288ca76a72aa9da6e425ea89b6f3222e501e39ae8d6c1af68f06efd63", size = 4078295, upload-time = "2026-12-18T12:54:54.49Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/57/9e/3a63da51653a810f27b4207206b05eb69d3da63c1a6d5cee385d352d9511/grelmicro-0.45.5-py3-none-any.whl", hash = "sha256:814c7b250904d93784d3d0770e6a4c88f32d2449bebb9ef9a8ff0977a96bbf1b", size = 1106094, upload-time = "2026-12-10T07:42:37.559Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/7e/ff77f54b03cd5db6de225a3535bad7fb6b1bb2433c7b09a0eaa719d4d7ec/grelmicro-0.45.8-py3-none-any.whl", hash = "sha256:4404f5954ff35db0c9181e7bd6095a1fbe50058f71c36ea1b27e4e21c4307ec9", size = 1119997, upload-time = "2026-12-18T12:54:52.946Z" },
 ]
 
 [package.optional-dependencies]
@@ -700,7 +700,7 @@ dev = [
 requires-dist = [
     { name = "aiosmtplib", specifier = ">=4" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.138" },
-    { name = "grelmicro", extras = ["fastapi", "postgres", "opentelemetry"], specifier = ">=0.45.5" },
+    { name = "grelmicro", extras = ["fastapi", "postgres", "opentelemetry"], specifier = ">=0.45.8" },
 ]
 
 [package.metadata.requires-dev]

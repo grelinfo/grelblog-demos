@@ -4,7 +4,7 @@ from datetime import date
 from uuid import UUID
 
 from asyncpg import Connection
-from pydantic import BaseModel
+from fastapi import HTTPException
 
 FINISH = """
 UPDATE plans SET finished_at = now()
@@ -47,43 +47,31 @@ async def insert_meal(
     )
 
 
-class StoredMeal(BaseModel):
-    week: str
-    recipe: str
-
-
-async def find_meal(conn: Connection, meal_id: UUID) -> StoredMeal:
-    row = await conn.fetchrow(
-        "SELECT week, recipe FROM meals WHERE id = $1", meal_id
+async def meals_of(conn: Connection, week: str) -> list[dict]:
+    rows = await conn.fetch(
+        "SELECT id, recipe, version FROM meals WHERE week = $1 ORDER BY recipe, id",
+        week,
     )
-    return StoredMeal(week=row["week"], recipe=row["recipe"])
+    return [dict(row) for row in rows]
 
 
-async def save_sending(
-    conn: Connection, message_id: UUID, meal_id: UUID
-) -> None:
-    """Record the email before the send, so a bounce always finds it."""
-    await conn.execute(
-        "INSERT INTO emails (message_id, meal_id, status) VALUES ($1, $2, 'sending')"
-        " ON CONFLICT (message_id) DO NOTHING",
-        message_id,
+async def lock_version(conn: Connection, meal_id: UUID) -> int:
+    """The meal's version. The meal stays locked until the transaction ends."""
+    version = await conn.fetchval(
+        "SELECT version FROM meals WHERE id = $1 FOR UPDATE",
         meal_id,
     )
+    if version is None:
+        raise HTTPException(404, "This meal was deleted")
+    return version
 
 
-async def mark_accepted(conn: Connection, message_id: UUID) -> None:
-    """The SMTP server took it. A bounce that came first wins."""
-    await conn.execute(
-        "UPDATE emails SET status = 'accepted' WHERE message_id = $1 AND status = 'sending'",
-        message_id,
+async def change_meal(
+    conn: Connection, meal_id: UUID, recipe: str
+) -> int:
+    """Change the meal, add one to its version, and return it."""
+    return await conn.fetchval(
+        "UPDATE meals SET recipe = $2, version = version + 1 WHERE id = $1 RETURNING version",
+        meal_id,
+        recipe,
     )
-
-
-async def mark_bounced(conn: Connection, message_id: UUID) -> bool:
-    """A state, not an event: marking it twice changes nothing. True if it changed."""
-    changed = await conn.fetchval(
-        "UPDATE emails SET status = 'bounced' WHERE message_id = $1 AND status <> 'bounced'"
-        " RETURNING message_id",
-        message_id,
-    )
-    return changed is not None

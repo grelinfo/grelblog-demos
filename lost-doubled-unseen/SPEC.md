@@ -2,7 +2,7 @@
 
 The contract for the three posts. Every claim a post makes is a rule here, and every rule has a test (`tests/`, the test name ends with the rule id). A claim without a rule does not go in a post. A rule without a test is not done.
 
-The demo is a small family meal planner, generic and written from scratch: a weekly plan with lunch and dinner slots, meals added to the week's plan, and an email to the family when someone finishes the week's plan. Email goes to a stub SMTP server that can be made slow, down, or lose its answer. Bounces are read from a real IMAP mailbox (GreenMail in Podman). Nothing is copied from Loïc's real app.
+The demo is a small family meal planner, generic and written from scratch: a weekly plan with lunch and dinner slots, meals added to the week's plan, and an email to the family when someone finishes the week's plan. Email goes to a stub SMTP server that can be made slow, down, or lose its answer. Nothing is copied from Loïc's real app.
 
 Stack: FastAPI, grelmicro (`Outbox`, `Tasks`, `PostgresProvider`), asyncpg, Postgres 17 in Podman for every test that claims a database behavior.
 
@@ -43,30 +43,32 @@ Step files: `steps/4_add_meal_first.py` (the first version, no key) and `steps/4
 | P2-R09 | Two replicas in production share the stored answers in the same Postgres, with no other setup: the same key sent to both at once adds the meal once. A duplicate still in flight gets `409`, and its retry replays the answer. | `test_two_replicas_add_once_P2_R09` |
 | P2-R08 | A new tap sends a new key, so the same recipe can be added twice on purpose. | `test_new_tap_adds_another_meal_P2_R08` |
 
-## Part 3: What if the mail server rejects the email?
+## Part 3: Why did my change disappear?
 
-Step file: `steps/5_delivery.py`.
-
-Plain SMTP everywhere, no provider API or webhook. SMTP reports failures only, as bounce emails to the envelope sender. So the statuses are sending, accepted and bounced. There is no "delivered".
+Step files: `steps/5_change_meal_first.py` (the first version, the last change wins) and `steps/5_change_meal.py`.
 
 | Id | Rule | Test |
 |---|---|---|
-| P3-R01 | Adding a meal queues one family email in the same transaction, with the meal id as `dedup_key`. A retried add queues nothing more, at once or after the send. | `test_retried_add_queues_one_email_P3_R01` |
-| P3-R02 | Without `keep_delivered`, the `dedup_key` stops protecting once the message is delivered. With a window, a late retry still queues nothing. | `test_dedup_window_ends_at_delivery_P3_R02` |
-| P3-R03 | Each email gets its own envelope sender, `bounces+<outbox message id>@`, and a `Message-ID` from the same id. The record is saved as sending before the send, accepted after. | `test_return_address_per_email_P3_R03` |
-| P3-R04 | A delivery report (RFC 3464) with `Action: failed` sent to that address marks the email bounced. The same report twice changes it once. An out-of-office reply or a delayed report changes nothing. Read mail is deleted after the database update. | `test_bounce_marks_the_email_once_P3_R04` |
-| P3-R05 | Without a bounce, an email stays accepted. No status says delivered. | `test_no_bounce_is_not_delivered_P3_R05` |
-| P3-R06 | If the SMTP answer is lost after the server took the email, the relay sends it again: two copies, with the same `Message-ID`. SMTP has no idempotency key. | `test_lost_answer_sends_twice_P3_R06` |
-| P3-R07 | Dead-lettered messages and bounces are visible as metrics for an alert. A bounce read twice counts once. The post claims no alert for a stopped relay: grelmicro has no backlog gauge in this version. | `test_failures_are_metrics_P3_R07` |
+| P3-R01 | First version: two different changes to the same meal both get `200`, and only the last one is left. | `test_the_last_change_wins_P3_R01` |
+| P3-R02 | With `ConditionalRequests` and `check_precondition`, a change that carries an old version gets `412` and saves nothing. | `test_an_old_version_is_refused_P3_R02` |
+| P3-R03 | After a `412`, reading the plan again gives the other person's change and its version, and a change with that version is saved. | `test_read_again_then_change_P3_R03` |
+| P3-R04 | Ten changes with the same version, sent at once to two replicas in production: one is saved, nine get `412`. | `test_ten_changes_at_once_keep_one_P3_R04` |
+| P3-R05 | A change without a version gets `428` and saves nothing. | `test_a_change_without_a_version_is_refused_P3_R05` |
+| P3-R06 | If the answer is lost and the phone sends the same change again, it gets `412`, and the meal already has the change. | `test_a_retry_after_a_lost_answer_loses_nothing_P3_R06` |
+| P3-R07 | A change to one meal does not block a change to another. | `test_another_meal_is_not_blocked_P3_R07` |
+| P3-R08 | A change to a meal deleted in the meantime gets `404`. | `test_a_deleted_meal_is_refused_P3_R08` |
+| P3-R09 | With `require=False`, a change without a version is saved, and an old version is still refused. | `test_older_apps_can_be_let_through_P3_R09` |
+| P3-R10 | Without the row lock, two changes that read the version at the same moment are both saved, and one is lost. | `test_without_the_lock_a_change_is_lost_P3_R10` |
+| P3-R11 | A version without quotes in `If-Match` gets `412`, even if the number is right. | `test_a_version_without_quotes_is_refused_P3_R11` |
+| P3-R12 | The answer to a change carries the new version, and the next change from the same phone needs it. | `test_the_answer_gives_the_next_version_P3_R12` |
+| P3-R13 | Adding meals at once keeps them all, and `likes = likes + 1` counts every tap, both without a version. | `test_adding_and_counting_need_no_version_P3_R13` |
 
 ## Not claimed
 
 - Exactly once delivery. The database effect can be exactly once (one row, one queued message), the external send cannot. The posts keep the two apart.
-- That SMTP's `Message-ID` header deduplicates. It does not: only a provider that documents an idempotency key and its window does.
-- Inbox placement, or that a person saw the email. Without a bounce, the app knows only that a server took it.
-- Success reports. The demo does not ask for them (DSN `NOTIFY=SUCCESS`), and many servers do not send them.
-- Complaints (spam reports). They come through provider feedback loops, not SMTP bounces.
-- That every mail server delivers `bounces+anything@` to `bounces@`. Most do (subaddressing), the post says to check.
+- Merging. The server refuses the second change, a person decides.
+- That an `ETag` header can carry the version. A list has one `ETag` for all its meals, and a proxy that compresses answers can mark it weak, which never matches `If-Match`. So each meal carries its version in the JSON, and the phone writes the `If-Match` header from it.
+- That nothing can skip the check. `If-Match: *` passes for any meal that exists.
 - Ordering. grelmicro's outbox does not order messages in this version.
 
 ## grelmicro gaps found

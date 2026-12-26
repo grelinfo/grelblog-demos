@@ -8,7 +8,7 @@ Runnable code behind the posts on [blog.grel.info](https://blog.grel.info). Ever
 
 ## Lost, doubled, unseen
 
-[`lost-doubled-unseen/`](lost-doubled-unseen/) is a small family meal planner that emails the family when the week's plan is done. It shows how FastAPI background tasks can lose the email, how a Postgres outbox keeps it, and what comes next: retries that add twice, and emails that bounce. Its [README](lost-doubled-unseen/README.md) shows how to run it.
+[`lost-doubled-unseen/`](lost-doubled-unseen/) is a small family meal planner that emails the family when the week's plan is done. It shows how FastAPI background tasks can lose the email, how a Postgres outbox keeps it, and what comes next: retries that add twice, and changes that disappear. Its [README](lost-doubled-unseen/README.md) shows how to run it.
 
 ## License
 
